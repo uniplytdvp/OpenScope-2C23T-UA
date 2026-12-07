@@ -698,6 +698,101 @@ static void test_fft_history_per_capture(void) {
     assert(fft_history[peak] == 0.4375f * ref);
 }
 
+static void dmm_feed_frame(uint8_t mode, const char digits[4], unsigned dots, uint8_t prefix, uint8_t fb_flags, uint8_t fc_flags) {
+    uint8_t segments[4], frame[9];
+    for (unsigned i = 0; i < 4; ++i) {
+        const char *p = strchr(dmm_segment_chars, digits[i]);
+        assert(p);
+        segments[i] = dmm_segment_codes[p - dmm_segment_chars];
+        if (dots & (1u << i)) segments[i] |= 0x10;
+    }
+    frame[0] = 0x5A; frame[1] = 0xA5;
+    frame[2] = segments[0] & 0xF0;
+    frame[3] = (segments[1] & 0xF0) | (segments[0] & 0x0F);
+    frame[4] = (segments[2] & 0xF0) | (segments[1] & 0x0F);
+    frame[5] = (segments[3] & 0xF0) | (segments[2] & 0x0F);
+    frame[6] = (segments[3] & 0x0F) | prefix;
+    frame[7] = fb_flags; frame[8] = fc_flags;
+    dmm_wire_mode = mode;
+    (void)parse_frame(frame);
+    dmm_stats_update();
+}
+
+static void test_dmm_sign_slot_no_jump(void) {
+    static uint16_t pos_frame[LCD_WIDTH * LCD_HEIGHT];
+    uint16_t huge_minus_x = (uint16_t)(DMM_IN_X + gfx_text_width(&font_huge, "-"));
+    uint16_t stat_minus_x = (uint16_t)(DMM_X + 8u + gfx_text_width(&font_medium, "-"));
+
+    ui.mode = UI_MODE_DMM;
+    ui.overlay = UI_OVERLAY_NONE;
+    ui.dmm_mode = DMM_MODE_DCV;
+    ui.auto_range = 1;
+    dmm_hold_active = dmm_rel_active = 0;
+    dmm_stats_reset();
+    dmm_feed_frame(1, "1235", 4, 0, 0, 2);
+    render(UI_RENDER_FULL);
+    memcpy(pos_frame, frame_buffer, sizeof(pos_frame));
+
+    dmm_stats_reset();
+    dmm_feed_frame(1, "1235", 5, 0, 0, 2);
+    render(UI_RENDER_DMM_READING);
+
+    for (uint16_t y = DMM_CARD_Y + 27u; y < DMM_CARD_Y + 96u; ++y) {
+        for (uint16_t x = huge_minus_x; x < DMM_IN_X + DMM_IN_W; ++x) {
+            assert(frame_buffer[(uint32_t)y * LCD_WIDTH + x] == pos_frame[(uint32_t)y * LCD_WIDTH + x]);
+        }
+    }
+    for (uint16_t y = DMM_STATS_Y + 16u; y < DMM_STATS_Y + 33u; ++y) {
+        for (uint16_t x = stat_minus_x; x < DMM_X + 96u; ++x) {
+            assert(frame_buffer[(uint32_t)y * LCD_WIDTH + x] == pos_frame[(uint32_t)y * LCD_WIDTH + x]);
+        }
+    }
+
+    // REL mode swaps '+' and '-': digits and unit stay aligned.
+    uint16_t huge_plus_x = (uint16_t)(DMM_IN_X + gfx_text_width(&font_huge, "+"));
+    ui.dmm_mode = DMM_MODE_RES;
+    dmm_stats_reset();
+    dmm_feed_frame(3, "0998", 2, 0x40, 0x20, 0);
+    dmm_toggle_relative();
+    dmm_feed_frame(3, "1204", 2, 0x40, 0x20, 0); // +0.206 kOhm
+    render(UI_RENDER_FULL);
+    memcpy(pos_frame, frame_buffer, sizeof(pos_frame));
+
+    dmm_toggle_relative(); // turn off REL
+    dmm_stats_reset();
+    dmm_feed_frame(3, "1204", 2, 0x40, 0x20, 0);
+    dmm_toggle_relative();
+    dmm_feed_frame(3, "0998", 2, 0x40, 0x20, 0); // -0.206 kOhm
+    render(UI_RENDER_FULL);
+    for (uint16_t y = DMM_CARD_Y + 27u; y < DMM_CARD_Y + 96u; ++y) {
+        for (uint16_t x = huge_plus_x; x < DMM_IN_X + DMM_IN_W; ++x) {
+            assert(frame_buffer[(uint32_t)y * LCD_WIDTH + x] == pos_frame[(uint32_t)y * LCD_WIDTH + x]);
+        }
+    }
+    dmm_toggle_relative();
+}
+
+static void test_dmm_stats_extremum_decimals(void) {
+    ui.mode = UI_MODE_DMM;
+    ui.overlay = UI_OVERLAY_NONE;
+    ui.dmm_mode = DMM_MODE_DCV;
+    ui.auto_range = 1;
+    dmm_hold_active = dmm_rel_active = 0;
+    dmm_stats_reset();
+
+    dmm_feed_frame(1, "1234", 2, 0, 0, 2); // 1.234 V -> 3 decimals
+    assert(dmm_stats.min_decimals == 3u && dmm_stats.max_decimals == 3u);
+
+    dmm_feed_frame(1, "1235", 4, 0, 0, 2); // 12.35 V -> 2 decimals (new MAX)
+    assert(dmm_stats.min_decimals == 3u && dmm_stats.max_decimals == 2u);
+
+    dmm_feed_frame(1, "1204", 8, 0, 0, 2); // 120.4 V -> 1 decimal (new MAX)
+    assert(dmm_stats.min_decimals == 3u && dmm_stats.max_decimals == 1u);
+
+    dmm_feed_frame(1, "5000", 4, 0, 0, 2); // 50.00 V -> between min and max
+    assert(dmm_stats.min_decimals == 3u && dmm_stats.max_decimals == 1u);
+}
+
 int main(void) {
     test_held_arrow_does_not_race_through_meter_modes();
     test_menu_back_to_same_tool_keeps_state();
@@ -718,6 +813,8 @@ int main(void) {
     test_scope_status_scale();
     test_block_damage();
     test_fft_history_per_capture();
+    test_dmm_sign_slot_no_jump();
+    test_dmm_stats_extremum_decimals();
     printf("UI rendering: bars, headers, trigger, roll pixel equivalence and dirty coverage passed (HW4=%d)\n", HW_TARGET_HW40);
     return 0;
 }

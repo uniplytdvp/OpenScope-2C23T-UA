@@ -206,6 +206,8 @@ typedef struct {
     uint8_t valid;
     uint8_t mode;
     uint8_t decimals;
+    uint8_t min_decimals;
+    uint8_t max_decimals;
     uint8_t zero_count;
     uint8_t zero_idle;
     uint8_t is_ac;
@@ -3311,6 +3313,8 @@ static void format_low_current_value(const char *text, char out[10]) {
 
 static void dmm_stats_reset(void) {
     dmm_stats.valid = 0;
+    dmm_stats.min_decimals = 0;
+    dmm_stats.max_decimals = 0;
     dmm_stats.run.count = 0;
     dmm_stats.zero_count = 0;
     dmm_stats.zero_idle = 0;
@@ -3329,11 +3333,14 @@ static uint8_t dmm_stats_near_zero(int32_t value) {
 
 static const char *dmm_display_value(void);
 static const char *dmm_display_unit(void);
+static uint8_t dmm_shown_decimals(const char *text);
 
 static void dmm_stats_update(void) {
+    const char *disp;
     const char *unit;
     int32_t sample;
     uint8_t decimals;
+    uint8_t cur_decimals;
     uint8_t near_zero;
 
     if (ui.mode != UI_MODE_DMM || dmm_hold_active) {
@@ -3344,9 +3351,11 @@ static void dmm_stats_update(void) {
         return;
     }
 
+    disp = dmm_display_value();
     unit = dmm_display_unit();
     decimals = dmm_stat_decimals();
-    if (!parse_fixed_decimal(dmm_display_value(), decimals, &sample)) {
+    cur_decimals = dmm_shown_decimals(disp);
+    if (!parse_fixed_decimal(disp, decimals, &sample)) {
         dmm_stats_reset();
         return;
     }
@@ -3383,6 +3392,8 @@ static void dmm_stats_update(void) {
         dmm_stats.valid = 1;
         dmm_stats.mode = ui.dmm_mode;
         dmm_stats.decimals = decimals;
+        dmm_stats.min_decimals = cur_decimals;
+        dmm_stats.max_decimals = cur_decimals;
         dmm_running_start(&dmm_stats.run, sample);
         ui_text_copy(dmm_stats.unit, unit, sizeof(dmm_stats.unit));
         if (!near_zero) {
@@ -3391,6 +3402,12 @@ static void dmm_stats_update(void) {
         return;
     }
 
+    if (sample < dmm_stats.run.min) {
+        dmm_stats.min_decimals = cur_decimals;
+    }
+    if (sample > dmm_stats.run.max) {
+        dmm_stats.max_decimals = cur_decimals;
+    }
     dmm_running_add(&dmm_stats.run, sample);
 }
 
@@ -3616,6 +3633,17 @@ static uint8_t dmm_text_decimals(const char *text) {
         ++n;
     }
     return n;
+}
+
+static uint8_t dmm_shown_decimals(const char *text) {
+    uint8_t dec = dmm_text_decimals(text);
+    if (dmm_rel_active) {
+        uint8_t keep = dmm_text_decimals(dmm_rel_ref_value);
+        if (dec > keep) {
+            dec = keep;
+        }
+    }
+    return dec;
 }
 
 static int32_t dmm_pow10(uint8_t n) {
@@ -4002,14 +4030,37 @@ static void dmm_draw_reading_card(void) {
     } else if (ui_text_equal(value, "AUTO")) {
         // AUTO DETECT before the meter has settled on a quantity.
         gfx_text(DMM_IN_X, VALUE_Y + 26, &font_large, "Detecting", D_MUTED, card);
-    } else if (dmm_text_is_number(value) &&
-               gfx_text_width(&font_huge, value) + 6u + gfx_text_width(&font_large, unit) <= DMM_IN_W) {
-        x = gfx_text(DMM_IN_X, VALUE_Y, &font_huge, value, value_color, card);
-        // Units sit on the reading's baseline.
-        gfx_text((int16_t)(x + 6), (int16_t)(VALUE_Y + font_huge.ascent - font_large.ascent), &font_large, unit, unit_color, card);
+    } else if (dmm_text_is_number(value)) {
+        uint8_t has_sign = (uint8_t)(value[0] == '-' || value[0] == '+');
+        const char *digits = has_sign ? value + 1 : value;
+        const char *slot_ref = dmm_rel_active ? "+" : "-";
+        uint16_t huge_sign_w = gfx_text_width(&font_huge, slot_ref);
+        uint16_t unit_w = unit[0] ? (uint16_t)(6u + gfx_text_width(&font_large, unit)) : 0u;
+        if (huge_sign_w + gfx_text_width(&font_huge, digits) + unit_w <= DMM_IN_W) {
+            if (has_sign) {
+                char s[2] = {value[0], 0};
+                uint16_t sw = gfx_text_width(&font_huge, s);
+                gfx_text((int16_t)(DMM_IN_X + (int16_t)(huge_sign_w - sw) / 2), VALUE_Y, &font_huge, s, value_color, card);
+            }
+            x = gfx_text((int16_t)(DMM_IN_X + (int16_t)huge_sign_w), VALUE_Y, &font_huge, digits, value_color, card);
+            // Units sit on the reading's baseline.
+            if (unit[0]) {
+                gfx_text((int16_t)(x + 6), (int16_t)(VALUE_Y + font_huge.ascent - font_large.ascent), &font_large, unit, unit_color, card);
+            }
+        } else {
+            uint16_t large_sign_w = gfx_text_width(&font_large, slot_ref);
+            if (has_sign) {
+                char s[2] = {value[0], 0};
+                uint16_t sw = gfx_text_width(&font_large, s);
+                gfx_text((int16_t)(DMM_IN_X + (int16_t)(large_sign_w - sw) / 2), VALUE_Y + 26, &font_large, s, value_color, card);
+            }
+            x = gfx_text((int16_t)(DMM_IN_X + (int16_t)large_sign_w), VALUE_Y + 26, &font_large, digits, value_color, card);
+            if (unit[0]) {
+                gfx_text((int16_t)(x + 6), VALUE_Y + 26, &font_large, unit, unit_color, card);
+            }
+        }
     } else {
-        uint16_t color = dmm_text_is_number(value) ? value_color : D_SUB;
-        x = gfx_text(DMM_IN_X, VALUE_Y + 26, &font_large, value, color, card);
+        x = gfx_text(DMM_IN_X, VALUE_Y + 26, &font_large, value, D_SUB, card);
         if (unit[0]) {
             gfx_text((int16_t)(x + 6), VALUE_Y + 26, &font_large, unit, unit_color, card);
         }
@@ -4026,7 +4077,10 @@ static void dmm_draw_stats(void) {
     const char *value = dmm_display_value();
     uint8_t valid = dmm_stats.valid && dmm_stats.mode == ui.dmm_mode &&
                     ui_text_equal(dmm_stats.unit, dmm_display_unit()) && dmm_text_is_number(value);
-    uint8_t shown = dmm_text_decimals(value);
+    uint8_t shown = dmm_shown_decimals(value);
+    const char *unit = valid ? dmm_unit_pretty(dmm_stats.unit) : "";
+    uint16_t unit_w = unit[0] ? gfx_text_width(&font_small, unit) : 0u;
+    int16_t unit_y = (int16_t)(DMM_STATS_Y + 16 + font_medium.ascent - font_small.ascent);
 
     for (uint8_t i = 0; i < 3u; ++i) {
         uint16_t x = (uint16_t)(DMM_X + i * 103u);
@@ -4035,8 +4089,26 @@ static void dmm_draw_stats(void) {
         gfx_text((int16_t)(x + 9u), DMM_STATS_Y + 4, &font_small, labels[i], D_MUTED, D_CARD);
         if (valid) {
             int32_t v = i == 0u ? dmm_stats.run.min : (i == 1u ? dmm_running_mean(&dmm_stats.run) : dmm_stats.run.max);
-            dmm_format_fixed(v, dmm_stats.decimals, shown, 0, text);
-            gfx_text((int16_t)(x + 9u), DMM_STATS_Y + 16, &font_medium, text, D_TEXT, D_CARD);
+            uint8_t dec = i == 0u ? dmm_stats.min_decimals : (i == 1u ? shown : dmm_stats.max_decimals);
+            dmm_format_fixed(v, dmm_stats.decimals, dec, 0, text);
+            uint8_t neg = (uint8_t)(text[0] == '-');
+            const char *digits = neg ? text + 1 : text;
+            const lcd_font_t *val_font = &font_medium;
+            int16_t val_y = DMM_STATS_Y + 16;
+            uint16_t sign_w = gfx_text_width(val_font, "-");
+            uint16_t total_w = (uint16_t)(sign_w + gfx_text_width(val_font, digits) + (unit[0] ? 2u + unit_w : 0u));
+            if (total_w > 84u) {
+                val_font = &font_small;
+                val_y = unit_y;
+                sign_w = gfx_text_width(val_font, "-");
+            }
+            if (neg) {
+                gfx_text((int16_t)(x + 8u), val_y, val_font, "-", D_TEXT, D_CARD);
+            }
+            int16_t end_x = gfx_text((int16_t)(x + 8u + sign_w), val_y, val_font, digits, D_TEXT, D_CARD);
+            if (unit[0]) {
+                gfx_text((int16_t)(end_x + 2), unit_y, &font_small, unit, D_SUB, D_CARD);
+            }
         } else {
             gfx_text((int16_t)(x + 9u), DMM_STATS_Y + 16, &font_medium, "--", D_MUTED, D_CARD);
         }
@@ -7645,13 +7717,13 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
     } else {
         gfx_round_rect(x, y, w, h, 12, bg, D_BG);
     }
-    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 6u), 24, 24, 7, selected ? accent : tint, bg);
-    gfx_text((int16_t)(x + 13u), (int16_t)(y + 10u), &font_icons, settings_tile_icons[row],
+    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 5u), 20, 20, 6, selected ? accent : tint, bg);
+    gfx_text((int16_t)(x + 11u), (int16_t)(y + 7u), &font_icons, settings_tile_icons[row],
              selected ? D_BG : accent, selected ? accent : tint);
-    gfx_text((int16_t)(x + 39u), (int16_t)(y + 11u), &font_small, settings_tile_labels[row], D_MUTED, bg);
+    gfx_text((int16_t)(x + 35u), (int16_t)(y + 9u), &font_small, settings_tile_labels[row], D_MUTED, bg);
 
     settings_display_value(row, value);
-    gfx_text((int16_t)(x + 10u), (int16_t)(y + 27u), &font_medium, value, selected ? accent : D_TEXT, bg);
+    gfx_text((int16_t)(x + 10u), (int16_t)(y + 29u), &font_medium, value, selected ? accent : D_TEXT, bg);
 
     // Level rows get a step meter beside the value: one bar per level above
     // the lowest setting for beep (OFF has none), one per setting for
@@ -7662,7 +7734,7 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
         for (uint8_t i = 0; i < bars; ++i) {
             uint16_t bx = (uint16_t)(x + w - 12u - (uint16_t)(bars - 1u - i) * 6u - 4u);
             uint16_t bh = (uint16_t)(4u + i * 2u);
-            gfx_round_rect(bx, (uint16_t)(y + 42u - bh), 4, bh, 1, i < level ? accent : D_TRACK, bg);
+            gfx_round_rect(bx, (uint16_t)(y + 43u - bh), 4, bh, 1, i < level ? accent : D_TRACK, bg);
         }
     }
 }
@@ -7680,12 +7752,12 @@ static void draw_settings_language_tile(uint16_t x, uint16_t y, uint16_t w, uint
     } else {
         gfx_round_rect(x, y, w, h, 10, bg, D_BG);
     }
-    gfx_round_rect((uint16_t)(x + 8u), (uint16_t)(y + 3u), 24, 24, 7, selected ? accent : tint, bg);
-    gfx_text((int16_t)(x + 12u), (int16_t)(y + 7u), &font_icons, settings_tile_icons[SETTINGS_ROW_LANGUAGE],
+    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 4u), 20, 20, 6, selected ? accent : tint, bg);
+    gfx_text((int16_t)(x + 11u), (int16_t)(y + 6u), &font_icons, settings_tile_icons[SETTINGS_ROW_LANGUAGE],
              selected ? D_BG : accent, selected ? accent : tint);
-    gfx_text((int16_t)(x + 40u), (int16_t)(y + 9u), &font_small, settings_tile_labels[SETTINGS_ROW_LANGUAGE], D_MUTED, bg);
+    gfx_text((int16_t)(x + 35u), (int16_t)(y + 8u), &font_small, settings_tile_labels[SETTINGS_ROW_LANGUAGE], D_MUTED, bg);
     settings_display_value(SETTINGS_ROW_LANGUAGE, value);
-    gfx_text_right((int16_t)(x + w - 12u), (int16_t)(y + 7u), &font_medium, value, selected ? accent : D_TEXT, bg);
+    gfx_text_right((int16_t)(x + w - 12u), (int16_t)(y + 6u), &font_medium, value, selected ? accent : D_TEXT, bg);
 }
 
 // Firmware with its hardware revision on the left; battery voltage and free USB
@@ -7745,10 +7817,10 @@ static void draw_settings_menu(void) {
     for (uint8_t row = 0; row < SETTINGS_ROW_LANGUAGE; ++row) {
         uint8_t col = (uint8_t)(row % SETTINGS_GRID_COLUMNS);
         uint8_t line = (uint8_t)(row / SETTINGS_GRID_COLUMNS);
-        draw_settings_tile(row, (uint16_t)(8u + col * 103u), (uint16_t)(26u + line * 51u), 98, 46);
+        draw_settings_tile(row, (uint16_t)(8u + col * 103u), (uint16_t)(25u + line * 52u), 98, 48);
     }
-    draw_settings_language_tile(8, 128, 304, 30);
-    draw_settings_info(8, 163, 304, 45);
+    draw_settings_language_tile(8, 129, 304, 28);
+    draw_settings_info(8, 161, 304, 45);
     ui_draw_key_hints(214, "move",
                       (ui.settings_row == SETTINGS_BOOT_EXPORT_ROW ||
                        ui.settings_row == SETTINGS_ROW_RESET) ? "open" : "change",
