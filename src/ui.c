@@ -23,6 +23,7 @@
 #include "ui_status.h"
 #include "scope_overlay.h"
 #include "arb_csv.h"
+#include "i18n.h"
 
 #include <stdint.h>
 
@@ -260,9 +261,9 @@ static ui_state_t ui = {
 
 static uint8_t ui_load_pct;
 static uint8_t ui_load_peak_pct;
-static uint16_t ui_render_ms_x10;
+static uint16_t ui_render_ms_x10 __attribute__((unused));
 static uint16_t scope_frame_age_ms;
-static uint16_t scope_frame_interval_x10ms;
+static uint16_t scope_frame_interval_x10ms __attribute__((unused));
 // DWT wall time, independent of LCD transfers and the UI polling cadence.
 // About 750 ms at 192 MHz and 600 ms at 240 MHz.
 enum { SCOPE_AUTO_SWEEP_CYCLES = 144000000u };
@@ -306,7 +307,7 @@ static uint8_t sweep_stop_unit = 0;
 static uint8_t fm_freq_unit = 0;
 static uint16_t gen_fm_phase;
 static uint8_t arb_file_index;
-static uint8_t arb_loaded;
+static uint8_t arb_loaded __attribute__((unused));
 static uint16_t arb_sample_count;
 static uint8_t arb_samples[2048];
 static uint8_t scope_samples[SCOPE_SAMPLE_BYTES] __attribute__((aligned(4)));
@@ -480,6 +481,7 @@ static void ui_settings_copy(settings_state_t *dst, const settings_state_t *src)
     dst->bode_start_hz = src->bode_start_hz;
     dst->bode_stop_hz = src->bode_stop_hz;
     dst->bode_steps = src->bode_steps;
+    dst->language = src->language;
     for (uint8_t ch = 0; ch < SETTINGS_SCOPE_CHANNEL_COUNT; ++ch) {
         dst->scope_ch_enabled[ch] = src->scope_ch_enabled[ch];
         dst->scope_probe_x10[ch] = src->scope_probe_x10[ch];
@@ -532,8 +534,9 @@ enum {
     SETTINGS_ROW_SLEEP = 3,
     SETTINGS_ROW_BOOT_EXPORT = 4,
     SETTINGS_ROW_RESET = 5,
-    SETTINGS_ROW_INFO = 6,
-    SETTINGS_ROW_COUNT = 7,
+    SETTINGS_ROW_LANGUAGE = 6,
+    SETTINGS_ROW_INFO = 7,
+    SETTINGS_ROW_COUNT = 8,
     SETTINGS_SELECTABLE_COUNT = SETTINGS_ROW_INFO,
     SETTINGS_BOOT_EXPORT_ROW = SETTINGS_ROW_BOOT_EXPORT,
     SETTINGS_GRID_COLUMNS = 3,
@@ -7009,7 +7012,9 @@ static void draw_gen_output_panel(uint16_t x, uint16_t y, uint16_t w, uint16_t h
     gfx_text_center((int16_t)x, (int16_t)(y + 6u), w, &font_small, "OUTPUT", on ? D_GREEN_SUB : D_MUTED, card);
     gfx_round_rect((uint16_t)(cx - 22u), (uint16_t)(cy - 22u), 44, 44, 22, on ? D_GREEN : D_TRACK, card);
     gfx_text((int16_t)(cx - 8u), (int16_t)(cy - 8u), &font_icons, ICON_START_MD, on ? D_BG : D_SUB, on ? D_GREEN : D_TRACK);
-    gfx_text_center((int16_t)x, (int16_t)(cy + 28u), w, &font_large, on ? "On" : "Off", on ? D_TEXT : D_SUB, card);
+    gfx_text_center((int16_t)x, (int16_t)(cy + 28u), w, &font_large,
+                    on ? (i18n_get_language() == LANG_UA ? "Пуск" : "On") : "Off",
+                    on ? D_TEXT : D_SUB, card);
     // The key that switches the output, centred under On/Off (key cap: icon + 10 px).
     ui_draw_keycap((int16_t)(cx - (gfx_text_width(&font_icons, ICON_PLAYPAUSE_SM) + 10u) / 2u), (int16_t)(y + h - 26u),
                    ICON_PLAYPAUSE_SM, 0, card);
@@ -7310,6 +7315,9 @@ static const char *settings_value_text(uint8_t row, char out[12]) {
         // to half size, which made the tile look disabled.
         return "FACTORY";
     }
+    if (row == SETTINGS_ROW_LANGUAGE) {
+        return i18n_language_name(ui_settings.language);
+    }
     return FIRMWARE_VERSION_TEXT;
 }
 
@@ -7581,14 +7589,14 @@ static void draw_settings_reset_overlay(void) {
 // ---------------------------------------------------------------------------
 
 static const char *const settings_tile_labels[] = {
-    "Beep", "Display", "Start", "Sleep", "Bootloader", "Reset",
+    "Beep", "Display", "Start", "Sleep", "Bootloader", "Reset", "Language",
 };
 static const char *const settings_tile_icons[] = {
-    ICON_BEEP_MD, ICON_DISPLAY_MD, ICON_START_MD, ICON_SLEEP_MD, ICON_EXPORT_MD, ICON_RESET_MD,
+    ICON_BEEP_MD, ICON_DISPLAY_MD, ICON_START_MD, ICON_SLEEP_MD, ICON_EXPORT_MD, ICON_RESET_MD, ICON_LANG_MD,
 };
 
 // Sentence case for the upper-case setting values: "MEDIUM" -> "Medium".
-static void settings_display_value(uint8_t row, char out[16]) {
+static void settings_display_value(uint8_t row, char out[32]) {
     char scratch[12];
     const char *raw;
 
@@ -7597,21 +7605,25 @@ static void settings_display_value(uint8_t row, char out[16]) {
         const char *label = startup_label();
         for (uint8_t i = 0; i < 4u; ++i) {
             if (ui_text_equal(label, startup_labels[i])) {
-                ui_text_copy(out, starts[i], 16);
+                ui_text_copy(out, starts[i], 32);
                 return;
             }
         }
     }
     if (row == SETTINGS_BOOT_EXPORT_ROW) {
-        ui_text_copy(out, "Export", 16);
+        ui_text_copy(out, "Export", 32);
         return;
     }
     if (row == SETTINGS_ROW_RESET) {
-        ui_text_copy(out, "Factory", 16);
+        ui_text_copy(out, "Factory", 32);
+        return;
+    }
+    if (row == SETTINGS_ROW_LANGUAGE) {
+        ui_text_copy(out, i18n_language_name(ui_settings.language), 32);
         return;
     }
     raw = settings_value_text(row, scratch);
-    ui_text_copy(out, raw, 16);
+    ui_text_copy(out, raw, 32);
     for (uint8_t i = 1; out[i]; ++i) {
         if (out[i] >= 'A' && out[i] <= 'Z') {
             out[i] = (char)(out[i] + 32);
@@ -7620,7 +7632,7 @@ static void settings_display_value(uint8_t row, char out[16]) {
 }
 
 static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
-    char value[16];
+    char value[32];
     uint8_t selected = ui.settings_row == row;
     uint8_t danger = row == SETTINGS_ROW_RESET;
     uint16_t accent = danger ? D_RED : D_SETTINGS;
@@ -7633,13 +7645,13 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
     } else {
         gfx_round_rect(x, y, w, h, 12, bg, D_BG);
     }
-    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 9u), 24, 24, 7, selected ? accent : tint, bg);
-    gfx_text((int16_t)(x + 13u), (int16_t)(y + 13u), &font_icons, settings_tile_icons[row],
+    gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + 6u), 24, 24, 7, selected ? accent : tint, bg);
+    gfx_text((int16_t)(x + 13u), (int16_t)(y + 10u), &font_icons, settings_tile_icons[row],
              selected ? D_BG : accent, selected ? accent : tint);
-    gfx_text((int16_t)(x + 39u), (int16_t)(y + 14u), &font_small, settings_tile_labels[row], D_MUTED, bg);
+    gfx_text((int16_t)(x + 39u), (int16_t)(y + 11u), &font_small, settings_tile_labels[row], D_MUTED, bg);
 
     settings_display_value(row, value);
-    gfx_text((int16_t)(x + 10u), (int16_t)(y + 35u), &font_medium, value, selected ? accent : D_TEXT, bg);
+    gfx_text((int16_t)(x + 10u), (int16_t)(y + 27u), &font_medium, value, selected ? accent : D_TEXT, bg);
 
     // Level rows get a step meter beside the value: one bar per level above
     // the lowest setting for beep (OFF has none), one per setting for
@@ -7650,9 +7662,30 @@ static void draw_settings_tile(uint8_t row, uint16_t x, uint16_t y, uint16_t w, 
         for (uint8_t i = 0; i < bars; ++i) {
             uint16_t bx = (uint16_t)(x + w - 12u - (uint16_t)(bars - 1u - i) * 6u - 4u);
             uint16_t bh = (uint16_t)(4u + i * 2u);
-            gfx_round_rect(bx, (uint16_t)(y + 48u - bh), 4, bh, 1, i < level ? accent : D_TRACK, bg);
+            gfx_round_rect(bx, (uint16_t)(y + 42u - bh), 4, bh, 1, i < level ? accent : D_TRACK, bg);
         }
     }
+}
+
+static void draw_settings_language_tile(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+    char value[32];
+    uint8_t selected = ui.settings_row == SETTINGS_ROW_LANGUAGE;
+    uint16_t accent = D_SETTINGS;
+    uint16_t tint = D_SETTINGS_TINT;
+    uint16_t bg = selected ? RGB565(30, 37, 48) : D_CARD;
+
+    if (selected) {
+        gfx_round_rect(x, y, w, h, 10, accent, D_BG);
+        gfx_round_rect((uint16_t)(x + 2u), (uint16_t)(y + 2u), (uint16_t)(w - 4u), (uint16_t)(h - 4u), 8, bg, accent);
+    } else {
+        gfx_round_rect(x, y, w, h, 10, bg, D_BG);
+    }
+    gfx_round_rect((uint16_t)(x + 8u), (uint16_t)(y + 3u), 24, 24, 7, selected ? accent : tint, bg);
+    gfx_text((int16_t)(x + 12u), (int16_t)(y + 7u), &font_icons, settings_tile_icons[SETTINGS_ROW_LANGUAGE],
+             selected ? D_BG : accent, selected ? accent : tint);
+    gfx_text((int16_t)(x + 40u), (int16_t)(y + 9u), &font_small, settings_tile_labels[SETTINGS_ROW_LANGUAGE], D_MUTED, bg);
+    settings_display_value(SETTINGS_ROW_LANGUAGE, value);
+    gfx_text_right((int16_t)(x + w - 12u), (int16_t)(y + 7u), &font_medium, value, selected ? accent : D_TEXT, bg);
 }
 
 // Firmware with its hardware revision on the left; battery voltage and free USB
@@ -7668,14 +7701,14 @@ static void draw_settings_info(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
     gfx_round_rect(x, y, w, h, 12, D_CARD, D_BG);
     gfx_round_rect((uint16_t)(x + 9u), (uint16_t)(y + (h - 24u) / 2u), 24, 24, 7, D_TRACK, D_CARD);
     gfx_text((int16_t)(x + 13u), (int16_t)(y + (h - 24u) / 2u + 4u), &font_icons, ICON_INFO_MD, D_SUB, D_TRACK);
-    tx = gfx_text((int16_t)(x + 42u), (int16_t)(y + 8u), &font_small, "Firmware", D_MUTED, D_CARD);
+    tx = gfx_text((int16_t)(x + 42u), (int16_t)(y + 6u), &font_small, "Firmware", D_MUTED, D_CARD);
     {
         int16_t left;
         uint16_t pw = (uint16_t)(gfx_text_width(&font_small, hardware_revision_text()) + 12u);
-        dmm_draw_pill((int16_t)(tx + 6 + (int16_t)pw), (uint16_t)(y + 7u), hardware_revision_text(),
+        dmm_draw_pill((int16_t)(tx + 6 + (int16_t)pw), (uint16_t)(y + 5u), hardware_revision_text(),
                       D_SETTINGS_TINT, D_SETTINGS, D_CARD, &left);
     }
-    gfx_text((int16_t)(x + 42u), (int16_t)(y + 21u), &font_medium, FIRMWARE_VERSION_TEXT, D_TEXT, D_CARD);
+    gfx_text((int16_t)(x + 42u), (int16_t)(y + 20u), &font_medium, FIRMWARE_VERSION_TEXT, D_TEXT, D_CARD);
 
 #if BATTERY_REF_PROBE
     // Test build: the battery measured against VINTRV next to the ratiometric value.
@@ -7695,28 +7728,31 @@ static void draw_settings_info(uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
         ui_text_append(storage, " MB free", sizeof(storage));
     }
 #endif
-    gfx_text_right(right, (int16_t)(y + 21u), &font_small, storage, D_SUB, D_CARD);
-    gfx_text_right(right, (int16_t)(y + 8u), &font_small, right_label, D_MUTED, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 20u), &font_small, storage, D_SUB, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 6u), &font_small, right_label, D_MUTED, D_CARD);
 
     format_millivolts(battery_millivolts(), volts);
     tw = gfx_text_width(&font_small, storage);
     if (tw < gfx_text_width(&font_small, right_label)) tw = gfx_text_width(&font_small, right_label);
     right = (int16_t)(right - (int16_t)tw - 12);
-    gfx_text_right(right, (int16_t)(y + 21u), &font_small, volts, D_SUB, D_CARD);
-    gfx_text_right(right, (int16_t)(y + 8u), &font_small, "Battery", D_MUTED, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 20u), &font_small, volts, D_SUB, D_CARD);
+    gfx_text_right(right, (int16_t)(y + 6u), &font_small, "Battery", D_MUTED, D_CARD);
 }
 
 static void draw_settings_menu(void) {
     lcd_rect(0, 0, LCD_WIDTH, LCD_HEIGHT, D_BG);
     ui_draw_status_bar("Settings", D_SETTINGS);
-    for (uint8_t row = 0; row < SETTINGS_ROW_INFO; ++row) {
+    for (uint8_t row = 0; row < SETTINGS_ROW_LANGUAGE; ++row) {
         uint8_t col = (uint8_t)(row % SETTINGS_GRID_COLUMNS);
         uint8_t line = (uint8_t)(row / SETTINGS_GRID_COLUMNS);
-        draw_settings_tile(row, (uint16_t)(8u + col * 103u), (uint16_t)(28u + line * 60u), 98, 54);
+        draw_settings_tile(row, (uint16_t)(8u + col * 103u), (uint16_t)(26u + line * 51u), 98, 46);
     }
-    draw_settings_info(8, 148, 304, 50);
+    draw_settings_language_tile(8, 128, 304, 30);
+    draw_settings_info(8, 163, 304, 45);
     ui_draw_key_hints(214, "move",
-                      ui.settings_row >= SETTINGS_BOOT_EXPORT_ROW ? "open" : "change", "back");
+                      (ui.settings_row == SETTINGS_BOOT_EXPORT_ROW ||
+                       ui.settings_row == SETTINGS_ROW_RESET) ? "open" : "change",
+                      "back");
 }
 
 typedef enum {
@@ -8102,6 +8138,7 @@ void ui_init(void) {
     battery_update();
     (void)settings_load(&saved);
     ui_settings_copy(&ui_settings, &saved);
+    i18n_set_language((ui_lang_t)ui_settings.language);
 #if HW_TARGET_HW40
     scope_load_gain_scale();
 #endif
@@ -10031,6 +10068,9 @@ static void settings_adjust_current(int8_t dir) {
         cycle_u8(&ui_settings.sleep_enabled, SETTINGS_SLEEP_COUNT, dir);
         ui.sleep_ms = 0;
         ui.sleep_due = 0;
+    } else if (ui.settings_row == SETTINGS_ROW_LANGUAGE) {
+        cycle_u8(&ui_settings.language, LANG_COUNT, dir);
+        i18n_set_language((ui_lang_t)ui_settings.language);
     } else {
         (void)dir;
         changed = 0;
@@ -10042,28 +10082,25 @@ static void settings_adjust_current(int8_t dir) {
 
 static void settings_move_vertical(int8_t dir) {
     uint8_t row = ui.settings_row;
-    uint8_t col;
-    uint8_t next;
 
     if (row >= SETTINGS_SELECTABLE_COUNT) {
         row = 0;
     }
-    col = (uint8_t)(row % SETTINGS_GRID_COLUMNS);
+    if (row == SETTINGS_ROW_LANGUAGE) {
+        ui.settings_row = dir > 0 ? 0u : SETTINGS_GRID_COLUMNS;
+        return;
+    }
     if (dir > 0) {
-        next = (uint8_t)(row + SETTINGS_GRID_COLUMNS);
-        if (next >= SETTINGS_SELECTABLE_COUNT) {
-            next = col;
+        if (row < SETTINGS_GRID_COLUMNS) {
+            ui.settings_row = (uint8_t)(row + SETTINGS_GRID_COLUMNS);
+        } else {
+            ui.settings_row = SETTINGS_ROW_LANGUAGE;
         }
-        ui.settings_row = next;
     } else {
         if (row >= SETTINGS_GRID_COLUMNS) {
             ui.settings_row = (uint8_t)(row - SETTINGS_GRID_COLUMNS);
         } else {
-            next = col;
-            while ((uint8_t)(next + SETTINGS_GRID_COLUMNS) < SETTINGS_SELECTABLE_COUNT) {
-                next = (uint8_t)(next + SETTINGS_GRID_COLUMNS);
-            }
-            ui.settings_row = next;
+            ui.settings_row = SETTINGS_ROW_LANGUAGE;
         }
     }
 }

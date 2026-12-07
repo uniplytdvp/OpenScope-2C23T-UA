@@ -48,12 +48,13 @@ enum {
     SETTINGS_STATE_BIAS_SOURCE = 0xE2u, // E1 is the legacy DMM record.
     SETTINGS_GAIN_FIRST = 0xE3u,
     SETTINGS_GAIN_WORDS = HW_TARGET_HW40 ? 8u : 0u,
+    SETTINGS_STATE_LANGUAGE = 0xF0u,
     SETTINGS_SCOPE_BIAS_DEFAULT = 1861u,
     SETTINGS_SCOPE_BIAS_RATE_DEFAULT = 505u,
     SETTINGS_SCOPE_CAL_WORDS = SETTINGS_SCOPE_CHANNEL_COUNT * SETTINGS_SCOPE_RANGE_COUNT * 2,
     SETTINGS_STATE_WORDS = SETTINGS_STATE_SIGGEN_SWEEP_STOP_HI -
                            SETTINGS_STATE_SCOPE_CORE + 1u,
-    SETTINGS_WRITE_BYTES = 4u * (2u + SETTINGS_SCOPE_CAL_WORDS + SETTINGS_STATE_WORDS + SETTINGS_GAIN_WORDS),
+    SETTINGS_WRITE_BYTES = 4u * (3u + SETTINGS_SCOPE_CAL_WORDS + SETTINGS_STATE_WORDS + SETTINGS_GAIN_WORDS),
     FLASH_BANK2_BASE = 0x08080000u,
     FLASH_STS_BSY = 1u << 0,
     FLASH_STS_PGERR = 1u << 2,
@@ -130,6 +131,7 @@ static void settings_defaults(settings_state_t *settings, uint8_t bias_source) {
     settings->bode_start_hz = 100u;
     settings->bode_stop_hz = 100000u;
     settings->bode_steps = 40u;
+    settings->language = 1u;
     for (uint8_t ch = 0; ch < SETTINGS_SCOPE_CHANNEL_COUNT; ++ch) {
         settings->scope_ch_enabled[ch] = 1;
         settings->scope_probe_x10[ch] = 0;
@@ -185,6 +187,7 @@ static void settings_copy(settings_state_t *dst, const settings_state_t *src) {
     dst->bode_start_hz = src->bode_start_hz;
     dst->bode_stop_hz = src->bode_stop_hz;
     dst->bode_steps = src->bode_steps;
+    dst->language = src->language;
     for (uint8_t ch = 0; ch < SETTINGS_SCOPE_CHANNEL_COUNT; ++ch) {
         dst->scope_ch_enabled[ch] = src->scope_ch_enabled[ch];
         dst->scope_probe_x10[ch] = src->scope_probe_x10[ch];
@@ -247,7 +250,8 @@ static uint8_t settings_equal(const settings_state_t *a, const settings_state_t 
         a->siggen_fm_freq_hz != b->siggen_fm_freq_hz ||
         a->bode_start_hz != b->bode_start_hz ||
         a->bode_stop_hz != b->bode_stop_hz ||
-        a->bode_steps != b->bode_steps) {
+        a->bode_steps != b->bode_steps ||
+        a->language != b->language) {
         return 0;
     }
     for (uint8_t ch = 0; ch < SETTINGS_SCOPE_CHANNEL_COUNT; ++ch) {
@@ -290,6 +294,9 @@ static void settings_clamp(settings_state_t *settings) {
     }
     if (settings->sleep_enabled >= SETTINGS_SLEEP_COUNT) {
         settings->sleep_enabled = 0;
+    }
+    if (settings->language >= 2u) {
+        settings->language = 1u;
     }
     if (settings->scope_timebase >= SETTINGS_SCOPE_TIMEBASE_COUNT) {
         settings->scope_timebase = SETTINGS_SCOPE_TIMEBASE_DEFAULT;
@@ -637,6 +644,8 @@ static uint8_t settings_state_record_valid(uint32_t record, settings_state_t *se
         settings->scope_scale_source[0] = (payload >> 4) & 3u;
         settings->scope_scale_source[1] = payload >> 6;
 #endif
+    } else if (type == SETTINGS_STATE_LANGUAGE && payload < 2u) {
+        settings->language = (uint8_t)payload;
     } else {
         return 0;
     }
@@ -774,6 +783,8 @@ static void settings_write_state_records(uint32_t *addr, const settings_state_t 
     payload |= (settings->scope_scale_source[0] << 4) | (settings->scope_scale_source[1] << 6);
 #endif
     flash_program_word(*addr, settings_state_record(SETTINGS_STATE_BIAS_SOURCE, payload));
+    *addr += 4u;
+    flash_program_word(*addr, settings_state_record(SETTINGS_STATE_LANGUAGE, settings->language));
     *addr += 4u;
 }
 
