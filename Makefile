@@ -18,9 +18,26 @@ SCOPE_UI_SAFE_STUB ?= 0
 SCOPE_ANALOG_CONFIG ?= 1
 SCOPE_ATTENUATOR_CONFIG ?= 1
 
+UNAME_S := $(shell uname -s)
 CLANG ?= clang
-RUST_LLD := $(shell find $(HOME)/.rustup/toolchains -path '*/bin/rust-lld' | head -1)
+ifneq ($(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring NT,$(UNAME_S)),)
+PYTHON ?= python
+EXE_EXT := .exe
+else
+PYTHON ?= $(shell command -v python3 2>/dev/null || command -v python 2>/dev/null || echo python)
+EXE_EXT :=
+endif
+LD_LLD ?= $(shell command -v ld.lld 2>/dev/null)
+RUST_LLD := $(shell find $(HOME)/.rustup/toolchains -path '*/bin/rust-lld' 2>/dev/null | head -1)
 LLD_DIR := $(BUILD)/lld
+
+ifeq ($(LD_LLD),)
+LLD_DEP := $(LLD_DIR)/ld.lld
+LLD_FLAG := -B$(LLD_DIR)
+else
+LLD_DEP :=
+LLD_FLAG :=
+endif
 
 CFLAGS := \
 	-target armv7em-none-eabi \
@@ -81,12 +98,12 @@ LDFLAGS := \
 	-mthumb \
 	-nostdlib \
 	-fuse-ld=lld \
-	-B$(LLD_DIR) \
+	$(LLD_FLAG) \
 	-Wl,-T,$(BUILD)/linker.ld \
 	-Wl,--gc-sections \
 	-Wl,-Map,$(BUILD)/$(PROJECT).map
 
-SRCS := src/startup.c src/board.c src/display.c src/font.c src/dmm.c src/dmm_text.c src/dmm_stats.c src/battery_calc.c src/hold_confirm.c src/ui_text.c src/ui_status.c src/scope_overlay.c src/settings.c src/fpga.c src/scope.c src/siggen.c src/fw_update.c src/screenshot.c src/w25q.c src/usb_msc.c src/bootloader.c src/ui.c src/main.c src/fft.c src/arb_csv.c src/gfx.c src/ui_fonts.c
+SRCS := src/startup.c src/board.c src/display.c src/font.c src/dmm.c src/dmm_text.c src/dmm_stats.c src/battery_calc.c src/hold_confirm.c src/ui_text.c src/ui_status.c src/scope_overlay.c src/settings.c src/fpga.c src/scope.c src/siggen.c src/fw_update.c src/screenshot.c src/w25q.c src/usb_msc.c src/bootloader.c src/ui.c src/main.c src/fft.c src/arb_csv.c src/gfx.c src/ui_fonts.c src/i18n.c
 ifeq ($(HW_TARGET_HW40),1)
 FPGA_IMAGE := src/fpga_bitstream_hw4.c
 else
@@ -95,13 +112,18 @@ endif
 SRCS += src/fpga_clock.c src/scope_timebase.c
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS)) $(BUILD)/fpga_packed.o
 
-HOST_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -fsanitize=address,undefined
-ifeq ($(shell uname -s),Darwin)
+HOST_TEST_FLAGS := -std=c11 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections
+ifeq ($(UNAME_S),Darwin)
+HOST_TEST_FLAGS += -fsanitize=address,undefined
 HOST_TEST_LINK := -Wl,-dead_strip
+else ifneq ($(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring NT,$(UNAME_S)),)
+HOST_TEST_FLAGS += -D_CRT_SECURE_NO_WARNINGS -Wno-deprecated-declarations -Wno-sign-compare -Wno-sometimes-uninitialized -Wno-unused-but-set-global
+HOST_TEST_LINK := -Wl,/FORCE:UNRESOLVED
 else
+HOST_TEST_FLAGS += -fsanitize=address,undefined
 HOST_TEST_LINK := -Wl,--gc-sections -lm
 endif
-HOST_TEST_LINK += src/fpga_clock.c src/scope_timebase.c src/dmm_text.c src/dmm_stats.c src/battery_calc.c src/hold_confirm.c src/ui_text.c src/ui_status.c src/scope_overlay.c
+HOST_TEST_LINK += src/fpga_clock.c src/scope_timebase.c src/dmm_text.c src/dmm_stats.c src/battery_calc.c src/hold_confirm.c src/ui_text.c src/ui_status.c src/scope_overlay.c src/i18n.c
 HOST_TEST_BINS := $(BUILD_ROOT)/tests/bootloader-old $(BUILD_ROOT)/tests/bootloader-hw4 \
                   $(BUILD_ROOT)/tests/bootloader_export-old $(BUILD_ROOT)/tests/bootloader_export-hw4 \
                   $(BUILD_ROOT)/tests/dmm-old $(BUILD_ROOT)/tests/dmm-hw4 \
@@ -112,7 +134,8 @@ HOST_TEST_BINS := $(BUILD_ROOT)/tests/bootloader-old $(BUILD_ROOT)/tests/bootloa
                   $(BUILD_ROOT)/tests/fpga_timing-old $(BUILD_ROOT)/tests/fpga_timing-hw4 \
                   $(BUILD_ROOT)/tests/fpga_timing-hw4-stockread \
                   $(BUILD_ROOT)/tests/ui_render-old $(BUILD_ROOT)/tests/ui_render-hw4 \
-                  $(BUILD_ROOT)/tests/gfx $(BUILD_ROOT)/tests/lcd-roll $(BUILD_ROOT)/tests/lcd-quiet $(BUILD_ROOT)/tests/runtime-timing $(BUILD_ROOT)/tests/runtime-timing-hw4 \
+                  $(BUILD_ROOT)/tests/gfx $(BUILD_ROOT)/tests/i18n \
+                  $(BUILD_ROOT)/tests/lcd-roll $(BUILD_ROOT)/tests/lcd-quiet $(BUILD_ROOT)/tests/runtime-timing $(BUILD_ROOT)/tests/runtime-timing-hw4 \
                   $(BUILD_ROOT)/tests/keys-old $(BUILD_ROOT)/tests/keys-hw4 \
                   $(BUILD_ROOT)/tests/fw_update-old $(BUILD_ROOT)/tests/fw_update-hw4 \
                   $(BUILD_ROOT)/tests/w25q-old $(BUILD_ROOT)/tests/w25q-hw4 \
@@ -133,19 +156,19 @@ $(BUILD)/scope.o: src/scope_timer.h
 $(BUILD)/dmm.o $(BUILD)/scope.o: src/clock_tree.h
 $(BUILD_ROOT)/tests/dmm-old $(BUILD_ROOT)/tests/dmm-hw4 $(BUILD_ROOT)/tests/fpga_timing-old $(BUILD_ROOT)/tests/fpga_timing-hw4 $(BUILD_ROOT)/tests/ui_render-old $(BUILD_ROOT)/tests/ui_render-hw4: src/clock_tree.h
 .DEFAULT_GOAL := all
-.PHONY: all clean clean-dist release release-lt-hw4 release-hw4 hw4-ch2raw test preview screenshots
+.PHONY: all clean clean-dist release release-lt-hw4 release-hw4 hw4-ch2raw test preview preview-ua screenshots screenshots-ua
 
 all: $(BUILD)/$(PROJECT).bin
 
-$(BUILD_ROOT)/tests/fpga-unpack: tests/fpga_unpack.c src/fpga_bitstream.h
+$(BUILD_ROOT)/tests/fpga-unpack$(EXE_EXT): tests/fpga_unpack.c src/fpga_bitstream.h
 	@mkdir -p $(@D)
 	$(CLANG) $(HOST_TEST_FLAGS) $< -o $@
 
-test: $(HOST_TEST_BINS) $(BUILD_ROOT)/tests/ring-trigger $(BUILD_ROOT)/tests/fpga-unpack
-	python3 tests/flash_layout.py
-	python3 tests/iap_flash_mac.py
-	python3 tests/fpga_pack.py $(BUILD_ROOT)/tests/fpga-unpack
-	python3 tests/ring_fabric.py
+test: $(HOST_TEST_BINS) $(BUILD_ROOT)/tests/ring-trigger $(BUILD_ROOT)/tests/fpga-unpack$(EXE_EXT)
+	$(PYTHON) tests/flash_layout.py
+	$(PYTHON) tests/iap_flash_mac.py
+	$(PYTHON) tests/fpga_pack.py $(BUILD_ROOT)/tests/fpga-unpack$(EXE_EXT)
+	$(PYTHON) tests/ring_fabric.py
 	$(BUILD_ROOT)/tests/ring-trigger
 	$(BUILD_ROOT)/tests/bootloader-old
 	$(BUILD_ROOT)/tests/bootloader-hw4
@@ -170,6 +193,7 @@ test: $(HOST_TEST_BINS) $(BUILD_ROOT)/tests/ring-trigger $(BUILD_ROOT)/tests/fpg
 	$(BUILD_ROOT)/tests/ui_render-old
 	$(BUILD_ROOT)/tests/ui_render-hw4
 	$(BUILD_ROOT)/tests/gfx
+	$(BUILD_ROOT)/tests/i18n
 	$(BUILD_ROOT)/tests/lcd-roll
 	$(BUILD_ROOT)/tests/lcd-quiet
 	$(BUILD_ROOT)/tests/runtime-timing
@@ -282,21 +306,39 @@ $(BUILD_ROOT)/tests/gfx: tests/gfx.c src/gfx.c src/gfx.h src/ui_fonts.c src/ui_f
 	@mkdir -p $(dir $@)
 	$(CLANG) $(HOST_TEST_FLAGS) $< src/ui_fonts.c $(HOST_TEST_LINK) -o $@
 
+$(BUILD_ROOT)/tests/i18n: tests/i18n.c src/i18n.c src/i18n.h src/gfx.c src/gfx.h src/ui_fonts.c src/ui_fonts.h
+	@mkdir -p $(dir $@)
+	$(CLANG) $(HOST_TEST_FLAGS) $< src/ui_fonts.c $(HOST_TEST_LINK) -o $@
+
 $(BUILD_ROOT)/tests/w25q-old $(BUILD_ROOT)/tests/w25q-hw4: tests/w25q.c src/w25q.c src/w25q.h src/board.h src/hw.h
 	@mkdir -p $(dir $@)
 	$(CLANG) $(HOST_TEST_FLAGS) -DHW_TARGET_HW40=$(if $(filter %-hw4,$@),1,0) $< $(HOST_TEST_LINK) -o $@
 
 # Render every screen on the host with the firmware's own drawing code:
 # build/preview/*.ppm are the exact 320x240 framebuffers.
-preview: tools/screen_preview.c tools/host_display.h src/ui.c src/ui_status.c src/dmm.c src/display.c src/gfx.c src/ui_fonts.c
+HOST_PREVIEW_FLAGS := -std=c11 -O1 -Wall -Wextra -ffunction-sections -fdata-sections -DHW_TARGET_HW40=1 -DSCOPE_UI_SAFE_STUB=0 -DFIRMWARE_VERSION_TEXT='"$(VERSION)"'
+ifneq ($(findstring MINGW,$(UNAME_S))$(findstring MSYS,$(UNAME_S))$(findstring NT,$(UNAME_S)),)
+HOST_PREVIEW_FLAGS += -D_CRT_SECURE_NO_WARNINGS -Wno-deprecated-declarations -Wno-sign-compare
+endif
+
+preview: tools/screen_preview.c tools/host_display.h src/ui.c src/ui_status.c src/dmm.c src/display.c src/gfx.c src/ui_fonts.c src/i18n.c
 	@mkdir -p $(BUILD_ROOT)/preview
-	$(CLANG) -std=c11 -O1 -Wall -Wextra -ffunction-sections -fdata-sections -DHW_TARGET_HW40=1 -DSCOPE_UI_SAFE_STUB=0 -DSCREEN_PREVIEW_DIR='"$(BUILD_ROOT)/preview"' $< $(HOST_TEST_LINK) -o $(BUILD_ROOT)/preview/run
+	$(CLANG) $(HOST_PREVIEW_FLAGS) -DSCREEN_PREVIEW_DIR='"$(BUILD_ROOT)/preview"' $< $(HOST_TEST_LINK) -o $(BUILD_ROOT)/preview/run
 	$(BUILD_ROOT)/preview/run
+
+preview-ua: tools/screen_preview.c tools/host_display.h src/ui.c src/ui_status.c src/dmm.c src/display.c src/gfx.c src/ui_fonts.c src/i18n.c
+	@mkdir -p $(BUILD_ROOT)/preview-ua
+	$(CLANG) $(HOST_PREVIEW_FLAGS) -DI18N_AUDIT -DSCREEN_PREVIEW_DIR='"$(BUILD_ROOT)/preview-ua"' $< $(HOST_TEST_LINK) -o $(BUILD_ROOT)/preview-ua/run
+	$(BUILD_ROOT)/preview-ua/run --ua --audit
 
 # README screenshots: the preview frames at 2x, pixel-exact (needs Pillow).
 screenshots: preview tools/ppm_to_png.py
 	rm -f docs/screenshots/*.png
-	python3 tools/ppm_to_png.py $(BUILD_ROOT)/preview docs/screenshots
+	$(PYTHON) tools/ppm_to_png.py $(BUILD_ROOT)/preview docs/screenshots
+
+screenshots-ua: preview-ua tools/ppm_to_png.py
+	rm -f docs/screenshots/*.png
+	$(PYTHON) tools/ppm_to_png.py $(BUILD_ROOT)/preview-ua docs/screenshots
 
 $(LLD_DIR)/ld.lld:
 	@test -n "$(RUST_LLD)" || (echo "rust-lld not found; install an ARM linker or Rust toolchain with rust-lld" >&2; exit 1)
@@ -317,7 +359,7 @@ $(BUILD)/%.o: src/%.c
 # Recompile on a version or profile change even when reusing a build directory.
 .PHONY: FORCE
 $(BUILD)/compile.flags: FORCE
-	@python3 tools/check_layout.py --layout-only $(APP_BASE) $(APP_FLASH_SIZE) $(FW_STAGE_BASE)
+	@$(PYTHON) tools/check_layout.py --layout-only $(APP_BASE) $(APP_FLASH_SIZE) $(FW_STAGE_BASE)
 	@mkdir -p $(@D)
 	@printf '%s\n' "$(CLANG)" $(CFLAGS) > $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
@@ -329,22 +371,22 @@ ifeq ($(LEGACY_RING_TRIGGER):$(HW_TARGET_HW40),1:0)
 FPGA_IMAGE := $(BUILD)/ring-bitstream.c
 $(BUILD)/ring-bitstream.c: tools/fpga/legacy_trigger.py tools/fpga/legacy-pretrigger.xor tools/fpga/legacy-force.xor tools/fpga/legacy-ready.xor src/fpga_bitstream.c
 	@mkdir -p $(@D)
-	python3 $< $@
+	$(PYTHON) $< $@
 endif
 
 $(BUILD)/fpga_packed.c: $(FPGA_IMAGE) tools/fpga/pack.py
 	@mkdir -p $(@D)
-	python3 tools/fpga/pack.py $< $@
+	$(PYTHON) tools/fpga/pack.py $< $@
 
 $(BUILD)/fpga_packed.o: $(BUILD)/fpga_packed.c src/fpga_bitstream.h
 	$(CLANG) $(CFLAGS) -c $< -o $@
 
-$(BUILD)/$(PROJECT).elf: $(OBJS) $(BUILD)/linker.ld $(LLD_DIR)/ld.lld
+$(BUILD)/$(PROJECT).elf: $(OBJS) $(BUILD)/linker.ld $(LLD_DEP)
 	$(CLANG) $(LDFLAGS) $(OBJS) -o $@
 
 $(BUILD)/$(PROJECT).bin: $(BUILD)/$(PROJECT).elf tools/elf2bin.py tools/check_layout.py
-	python3 tools/elf2bin.py $< $@ $(APP_BASE)
-	python3 tools/check_layout.py $@ $(APP_BASE) $(APP_FLASH_SIZE) $(FW_STAGE_BASE)
+	$(PYTHON) tools/elf2bin.py $< $@ $(APP_BASE)
+	$(PYTHON) tools/check_layout.py $@ $(APP_BASE) $(APP_FLASH_SIZE) $(FW_STAGE_BASE)
 
 clean:
 	rm -rf $(BUILD_ROOT)

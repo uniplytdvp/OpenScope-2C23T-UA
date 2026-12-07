@@ -248,11 +248,37 @@ static void test_stock_baseline_seed(void) {
     }
 }
 
+static void test_language_persistence(void) {
+    settings_state_t s;
+
+    memset(flash, 0xFF, sizeof(flash));
+    flash[0] = SETTINGS_PAGE_MAGIC;
+    record_count = 0;
+    put_record(SETTINGS_STATE_LANGUAGE, 0u);
+    assert(settings_load(&s));
+    assert(s.language == 0u);
+
+    memset(flash, 0xFF, sizeof(flash));
+    flash[0] = SETTINGS_PAGE_MAGIC;
+    record_count = 0;
+    put_record(SETTINGS_STATE_LANGUAGE, 1u);
+    assert(settings_load(&s));
+    assert(s.language == 1u);
+
+    memset(flash, 0xFF, sizeof(flash));
+    flash[0] = SETTINGS_PAGE_MAGIC;
+    record_count = 0;
+    put_record(SETTINGS_STATE_LANGUAGE, 5u);
+    assert(!settings_load(&s));
+    assert(s.language == 1u);
+}
+
 int main(void) {
     test_split_values();
     test_foreign_flash_is_rejected();
     test_signed_page_is_kept();
     test_stock_baseline_seed();
-    printf("settings: journal, stock baseline and hardware isolation passed\n");
+    test_language_persistence();
+    printf("settings: journal, stock baseline, language and hardware isolation passed\n");
     return 0;
 }

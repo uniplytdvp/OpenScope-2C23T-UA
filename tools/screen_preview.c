@@ -143,6 +143,10 @@ static void shoot_scope_row_scenes(void) {
     ui.scope_measure_menu = 1; ui.scope_measure_menu_sel = SCOPE_MEASURE_MENU_VALUE;
     scope_shot("scope-row-measure");
     ui.scope_measure_menu = 0;
+    ui.scope_cursor_menu = 1; ui.scope_cursor_mode = SCOPE_CURSOR_TIME;
+    ui.scope_cursor_menu_sel = SCOPE_CURSOR_MENU_MODE;
+    scope_shot("scope-row-cursor");
+    ui.scope_cursor_menu = 0; ui.scope_cursor_mode = SCOPE_CURSOR_OFF;
     ui.scope_trigger_menu = 1; ui.scope_param = scope_trigger_param_order[1];
     charging = 1; gen_running = 1; ui.running = 0;
     scope_shot("scope-row-trigger-status-icons");
@@ -163,7 +167,23 @@ static void shoot_gen_amp_dc_mhz(void) {
     ui.gen_wave = SIGGEN_WAVE_SINE; ui.gen_freq_hz = freq_hz; gen_freq_sync_editor_unit();
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    uint8_t ua_mode = 0;
+    uint8_t audit_mode = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--ua") == 0) {
+            ua_mode = 1;
+        } else if (strcmp(argv[i], "--audit") == 0) {
+            audit_mode = 1;
+        }
+    }
+    if (ua_mode) {
+        ui_settings.language = LANG_UA;
+        i18n_set_language(LANG_UA);
+    } else {
+        ui_settings.language = LANG_EN;
+        i18n_set_language(LANG_EN);
+    }
     host_display_begin_render();
     // ---- Multimeter: every state the reading card can be in ----
     // Frames go through the real decoder; flags as in tests/dmm.c:
@@ -362,6 +382,9 @@ int main(void) {
         snprintf(name, sizeof(name), "settings-%u", (unsigned)i + 1u);
         save(name);
     }
+    ui.settings_row = SETTINGS_ROW_LANGUAGE;
+    draw_settings_menu();
+    save("settings-7-language");
     ui.settings_row = SETTINGS_ROW_RESET;
     ui.reset_confirm = 1;
     draw_settings_menu(); draw_settings_reset_overlay(); save("settings-reset-confirm");
@@ -371,5 +394,12 @@ int main(void) {
     draw_settings_menu(); draw_boot_export_overlay(); save("settings-export-progress");
     ui.boot_export_state = BOOT_EXPORT_UI_NONE;
     ui.overlay = UI_OVERLAY_NONE;
+#ifdef I18N_AUDIT
+    if (audit_mode) {
+        i18n_audit_dump();
+    }
+#else
+    (void)audit_mode;
+#endif
     return 0;
 }
