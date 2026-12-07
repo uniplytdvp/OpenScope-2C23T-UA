@@ -1,6 +1,7 @@
 #include "gfx.h"
 
 #include "display.h"
+#include "i18n.h"
 
 uint16_t gfx_blend(uint16_t fg, uint16_t bg, uint8_t alpha16) {
     if (alpha16 >= 16u) {
@@ -36,8 +37,34 @@ static uint16_t utf8_next(const char **text) {
     return cp;
 }
 
+static uint16_t map_cyrillic_homoglyph(uint16_t cp) {
+    switch (cp) {
+        case 0x0410u: return 'A'; // А
+        case 0x0412u: return 'B'; // В
+        case 0x0415u: return 'E'; // Е
+        case 0x0406u: return 'I'; // І
+        case 0x041Au: return 'K'; // К
+        case 0x041Cu: return 'M'; // М
+        case 0x041Du: return 'H'; // Н
+        case 0x041Eu: return 'O'; // О
+        case 0x0420u: return 'P'; // Р
+        case 0x0421u: return 'C'; // С
+        case 0x0422u: return 'T'; // Т
+        case 0x0425u: return 'X'; // Х
+        case 0x0430u: return 'a'; // а
+        case 0x0435u: return 'e'; // е
+        case 0x0456u: return 'i'; // і
+        case 0x043Eu: return 'o'; // о
+        case 0x0440u: return 'p'; // р
+        case 0x0441u: return 'c'; // с
+        case 0x0445u: return 'x'; // х
+        default: return cp;
+    }
+}
+
 static const lcd_glyph_t *find_glyph(const lcd_font_t *font, uint16_t cp) {
     // Glyphs are sorted by code point.
+    cp = map_cyrillic_homoglyph(cp);
     uint16_t lo = 0;
     uint16_t hi = font->count;
     while (lo < hi) {
@@ -54,6 +81,12 @@ static const lcd_glyph_t *find_glyph(const lcd_font_t *font, uint16_t cp) {
     }
     if (cp >= 'a' && cp <= 'z') {
         return find_glyph(font, (uint16_t)(cp - 32u));
+    }
+    if (cp >= 0x0430u && cp <= 0x044Fu) {
+        return find_glyph(font, (uint16_t)(cp - 0x20u));
+    }
+    if (cp == 0x0454u || cp == 0x0457u || cp == 0x0491u) {
+        return find_glyph(font, (uint16_t)(cp == 0x0491u ? 0x0490u : (cp - 0x50u)));
     }
     return cp == '?' ? 0 : find_glyph(font, '?');
 }
@@ -77,6 +110,9 @@ static int16_t middle_dot_lift(const lcd_font_t *font, const lcd_glyph_t *dot) {
 
 uint16_t gfx_text_width(const lcd_font_t *font, const char *text) {
     uint16_t w = 0;
+    if (font != &font_icons && font != &font_huge) {
+        text = i18n_translate(text);
+    }
     while (*text) {
         const lcd_glyph_t *g = find_glyph(font, drawn_codepoint(utf8_next(&text)));
         if (g) {
@@ -189,6 +225,9 @@ int16_t gfx_text(int16_t x, int16_t y, const lcd_font_t *font, const char *text,
         int16_t x0 = x > 2 ? (int16_t)(x - 2) : 0;
         lcd_mark_dirty((uint16_t)x0, (uint16_t)(y < 0 ? 0 : y), (uint16_t)(w + 4u + (x - x0)), font->line_height);
         return (int16_t)(x + w);
+    }
+    if (font != &font_icons && font != &font_huge) {
+        text = i18n_translate(text);
     }
     while (*text) {
         uint16_t cp = utf8_next(&text);

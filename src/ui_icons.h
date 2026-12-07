@@ -36,3 +36,4 @@
 #define ICON_KEY_AC "\xEE\x80\x9F"
 #define ICON_KEY_DIODE_CONT "\xEE\x80\xA0"
 #define ICON_KEY_CAP "\xEE\x80\xA1"
+#define ICON_LANG_MD "\xEE\x80\xA2"

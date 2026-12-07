@@ -28,18 +28,25 @@ ICONS = ["check_xl", "zap_xl", "alert_sm", "beep_sm", "pause_sm", "plug_sm", "ch
          "playpause_sm", "move_sm", "beep_md", "display_md", "start_md", "sleep_md", "export_md",
          "reset_md", "info_md", "storage_sm", "ok_md", "error_md",
          "edge_rise_sm", "edge_fall_sm", "scope_sm", "generator_sm",
-         "key_dc", "key_ac", "key_diode_cont", "key_cap"]
+         "key_dc", "key_ac", "key_diode_cont", "key_cap", "lang_md"]
 
 ASCII = "".join(chr(c) for c in range(32, 127))
 EXTRA = "Ωµ°Δ"  # Ohm, micro, degree, Delta
+UA_ALPHABET = (
+    "АБВГҐДЕЄЖЗИІЇЙКЛМНОПРСТУФХЦЧШЩЬЮЯ"
+    "абвгґдеєжзийіїклмнопрстуфхцчшщьюя"
+)
+# Exact Inter homoglyphs mapped to Latin in gfx.c:
+CYR_HOMOGLYPHS = "АВЕІКМНОРСТХаеіорсх"
+CYR_UA = "".join(c for c in UA_ALPHABET if c not in CYR_HOMOGLYPHS)
 
 # name, file, pixel size, characters
 FONTS = [
     ("font_huge", "Inter-SemiBold.ttf", 56, "0123456789.-+ OL"),
     ("font_large", "Inter-SemiBold.ttf", 26,
-     " 0123456789.-+%" "ABCDEFGHIJKLMNOPQRSTUVWXYZ" "abcdefghijklmnopqrstuvwxyz" + EXTRA),
-    ("font_medium", "Inter-SemiBold.ttf", 13, ASCII + EXTRA + "—"),
-    ("font_small", "Inter-SemiBold.ttf", 10, ASCII + EXTRA + "—"),
+     " 0123456789.-+%" "ABCDEFGHIJKLMNOPQRSTUVWXYZ" "abcdefghijklmnopqrstuvwxyz" + EXTRA + CYR_UA),
+    ("font_medium", "Inter-SemiBold.ttf", 13, ASCII + EXTRA + "—" + CYR_UA),
+    ("font_small", "Inter-SemiBold.ttf", 10, ASCII + EXTRA + "—" + CYR_UA),
 ]
 
 
